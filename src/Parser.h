@@ -69,6 +69,8 @@ public:
   static constexpr const char *RandomPrngId = "std::mt19937_64";
 
   Parser();
+  // Select the original text header interpretation for unmarked saved plays.
+  void SetLegacyBmsHeaders(bool enabled) { LegacyBmsHeaders = enabled; }
   // Decode source with the same charset detection as Parse, preserving line endings.
   [[nodiscard]] static std::string DecodeText(const std::vector<unsigned char> &bytes);
   static bool IsSupportedRandomPrng(const std::string &RandomPrng);
@@ -123,6 +125,7 @@ private:
   std::unordered_map<int, double> ScrollTable;
   std::unordered_map<int, double> SpeedTable;
 
+  bool LegacyBmsHeaders = false;
   bool UseBase62 = false;
   int Lnobj = -1;
   unsigned int Seed;

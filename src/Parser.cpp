@@ -1192,7 +1192,12 @@ void Parser::ParseInternal(const std::vector<unsigned char> &bytes, Chart **char
   std::mt19937_64 Prng(Seed);
 
   // Views remain valid until all measures are consumed: content is immutable.
-  const std::string_view text(content);
+  std::string_view text(content);
+  if (!LegacyBmsHeaders && hasUtf8Bom(bytes) && text.substr(0, 3) == "\xef\xbb\xbf") {
+    text.remove_prefix(3);
+    new_chart->Meta.UsesRevisedBmsHeaders =
+        !text.empty() && (text.front() == '#' || text.front() == '%' || text.front() == '@');
+  }
   // BASE applies to the entire file, including definitions preceding it.
   // Channel numbers themselves always use base 36.
   for (size_t start = 0; start < text.size();) {

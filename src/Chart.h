@@ -85,6 +85,8 @@ public:
   std::optional<unsigned int> RandomSeed;
   std::optional<std::string> RandomPrng;
   std::vector<int> RandomValues;
+  // Set only when a revised text-header rule applies to this parsed branch.
+  bool UsesRevisedBmsHeaders = false;
 
   [[nodiscard]] bool IsPopnFiveKey() const {
     const auto hint = Values.find("bmson.mode_hint");

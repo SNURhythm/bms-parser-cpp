@@ -7,6 +7,41 @@
 
 inline int runParserCorrectnessTests() {
   {
+    bms_parser::Parser parser;
+    std::atomic_bool cancelled{false};
+    const auto firstBpm = bytesFromString("\xef\xbb\xbf#BPM 120\n#00011:0102\n");
+    const auto firstNote = bytesFromString("\xef\xbb\xbf#00012:01\n#BPM 120\n#00011:0102\n");
+    const auto current = parser.Scan(firstBpm, cancelled);
+    ASSERT_EQ(true, bool(current), "UTF-8 BOM must not hide the only BPM");
+    ASSERT_EQ(120.0, current->Meta.Bpm, "UTF-8 BOM BPM");
+    const auto notes = parser.Scan(firstNote, cancelled);
+    ASSERT_EQ(true, bool(notes), "UTF-8 BOM note scan");
+    ASSERT_EQ(3, notes->Meta.TotalNotes, "first note after UTF-8 BOM");
+    ASSERT_EQ(std::string(firstNote.begin(), firstNote.end()), parser.DecodeText(firstNote),
+              "source view and hash input retain the BOM");
+    ASSERT_EQ(true, notes->Meta.UsesRevisedBmsHeaders, "capture revised BOM interpretation");
+    parser.SetLegacyBmsHeaders(true);
+    const auto saved = parser.Scan(firstNote, cancelled);
+    ASSERT_EQ(true, bool(saved), "historical BOM chart still loads");
+    ASSERT_EQ(2, saved->Meta.TotalNotes, "reproduce skipped historical first note");
+    ASSERT_EQ(false, saved->Meta.UsesRevisedBmsHeaders, "old chart stays unmarked");
+    ASSERT_EQ(saved->Meta.SHA256, notes->Meta.SHA256, "BOM header modes retain same SHA-256");
+    ASSERT_EQ(saved->Meta.MD5, notes->Meta.MD5, "BOM header modes retain same MD5");
+    parser.SetLegacyBmsHeaders(false);
+    const auto normal = parser.Scan(bytesFromString("#BPM 120\n#00011:0102\n"), cancelled);
+    ASSERT_EQ(false, normal->Meta.UsesRevisedBmsHeaders, "ordinary files need no header marker");
+    const auto base = bytesFromString("\xef\xbb\xbf#BASE 62\n#BPM 120\n#WAV0a a.wav\n#WAV0A b.wav\n#00011:0a0A\n");
+    bms_parser::Chart *raw = nullptr;
+    parser.Parse(base, &raw, false, false, cancelled);
+    std::unique_ptr<bms_parser::Chart> chart(raw);
+    ASSERT_EQ(true, bool(chart), "first BASE is visible before the header pass");
+    ASSERT_EQ(size_t(2), chart->WavTable.size(), "BOM BASE retains distinct mixed-case keysounds");
+    parser.SetLegacyBmsHeaders(true);
+    parser.Parse(base, &raw, false, false, cancelled);
+    chart.reset(raw);
+    ASSERT_EQ(size_t(1), chart->WavTable.size(), "historical BASE interpretation remains reproducible");
+  }
+  {
     bms_parser::Chart chart;
     chart.DetachedNotes.push_back(std::make_unique<bms_parser::Note>(1));
     const auto before = parser_test::chartSnapshot(chart);
