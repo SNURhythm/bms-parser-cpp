@@ -1456,6 +1456,12 @@ void Parser::ParseInternal(const std::vector<unsigned char> &bytes, Chart **char
       }
     }
   }
+  if (!LegacyBmsHeaders && !(new_chart->Meta.Bpm > 0) && initialBpm > 0) {
+    // Seed the ready measure and the displayed tempo range from the same
+    // effective pulse-zero tempo. Old saves used zero for the range minimum.
+    new_chart->Meta.Bpm = initialBpm;
+    new_chart->Meta.UsesRevisedBmsHeaders = true;
+  }
   // Explicit metadata-only inspection remains available without timing.
   if (addReadyMeasure && !(initialBpm > 0)) return;
   if (!metaOnly) lastMeasure = std::max(lastMeasure, 0);

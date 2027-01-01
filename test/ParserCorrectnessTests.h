@@ -6,6 +6,37 @@
 #include "ChartSnapshot.h"
 
 inline int runParserCorrectnessTests() {
+  for (const auto *tempo : {"#00003:78\n", "#BPM01 120\n#00008:01\n"}) {
+    bms_parser::Parser parser;
+    std::atomic_bool cancelled{false};
+    const auto bytes = bytesFromString(std::string(tempo) + "#00011:0102\n");
+    const auto current = parser.Scan(bytes, cancelled);
+    ASSERT_EQ(true, bool(current), "zero pulse supplies a missing BPM");
+    ASSERT_EQ(120.0, current->Meta.Bpm, "first pulse start BPM");
+    ASSERT_EQ(120.0, current->Meta.MinBpm, "first pulse minimum BPM");
+    ASSERT_EQ(120.0, current->Meta.MaxBpm, "first pulse maximum BPM");
+    ASSERT_EQ(true, current->Meta.UsesRevisedBmsHeaders, "first pulse revision recorded");
+    bms_parser::Chart *raw = nullptr;
+    parser.Parse(bytes, &raw, false, false, cancelled);
+    std::unique_ptr<bms_parser::Chart> chart(raw);
+    ASSERT_EQ(120.0, chart->Meta.MinBpm, "first pulse full parse minimum BPM");
+    ASSERT_EQ(1000000LL, chart->Meta.PlayLength, "first pulse preserves second note time");
+    parser.Parse(bytes, &raw, true, false, cancelled);
+    chart.reset(raw);
+    ASSERT_EQ(true, bool(chart), "ready measure inherits pulse zero");
+    ASSERT_EQ(3000000LL, chart->Meta.PlayLength, "ready measure timing");
+    const auto variable = parser.Scan(bytesFromString(std::string(tempo) + "#00103:b4\n"), cancelled);
+    ASSERT_EQ(180.0, variable->Meta.MaxBpm, "genuine later BPM changes remain visible");
+    parser.SetLegacyBmsHeaders(true);
+    const auto old = parser.Scan(bytes, cancelled);
+    ASSERT_EQ(true, bool(old), "unmarked historical first pulse chart");
+    ASSERT_EQ(false, old->Meta.UsesRevisedBmsHeaders, "legacy pulse remains unmarked");
+    ASSERT_EQ(0.0, old->Meta.Bpm, "legacy origin BPM retained");
+    ASSERT_EQ(0.0, old->Meta.MinBpm, "legacy BPM Guide range retained");
+    ASSERT_EQ(120.0, old->Meta.MaxBpm, "legacy maximum BPM retained");
+    ASSERT_EQ(old->Meta.PlayLength, current->Meta.PlayLength, "pulse-zero note times unchanged");
+    ASSERT_EQ(old->Meta.SHA256, current->Meta.SHA256, "pulse-zero identity unchanged");
+  }
   {
     bms_parser::Parser parser;
     std::atomic_bool cancelled{false};
