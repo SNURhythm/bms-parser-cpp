@@ -1039,8 +1039,15 @@ int runChartProvenanceTests() {
   }
   {
     const auto chart = parse("#PLAYLEVEL 7.5\n");
+    ASSERT_EQ(7.5, chart->Meta.PlayLevel, "chart_provenance_playlevel_numeric_decimal: ");
     ASSERT_EQ(std::string("7.5"), chart->Meta.PlayLevelText,
               "chart_provenance_playlevel_authored_decimal: ");
+  }
+  {
+    const auto chart = parse("#CHARSET UTF-8\n#PLAYLEVEL １２\n");
+    ASSERT_EQ(std::string("１２"), chart->Meta.PlayLevelText,
+              "chart_provenance_playlevel_fullwidth_text: ");
+    ASSERT_EQ(12.0, chart->Meta.PlayLevel, "chart_provenance_playlevel_fullwidth_number: ");
   }
   {
     const auto chart = parse("#PLAYLEVEL not-a-level\n");

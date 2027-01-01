@@ -2230,7 +2230,13 @@ void Parser::ParseHeader(Chart *Chart, std::string_view cmd,
   } else if (commandIs("PLAYLEVEL")) {
     Chart->Meta.PlayLevelText = javaTrimmedHeaderValue(Value);
     double level;
-    if (parseJavaDouble(Value, level)) Chart->Meta.PlayLevel = level;
+    if (parseJavaDouble(Value, level)) {
+      Chart->Meta.PlayLevel = level;
+    } else {
+      // Match the integer header path for Unicode decimal digits, keeping the authored label.
+      int integer;
+      if (parseInteger(Value, integer)) Chart->Meta.PlayLevel = integer;
+    }
   } else if (commandIs("RANK") || commandIs("DEFEXRANK")) {
     const bool extended = commandIs("DEFEXRANK");
     int rank;
