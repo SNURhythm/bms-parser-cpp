@@ -695,29 +695,6 @@ T mostPrevalentValue(const std::map<T, long long> &durations,
   return bestDuration > 0 ? best : fallback;
 }
 
-void addPrepBeatBpmDuration(
-    std::map<int, std::map<double, long long>> &durations,
-    std::map<int, std::vector<double>> &order, int beats,
-    long long measureDurationMicros, long long weightedDurationMicros) {
-  if (!isSanePrepMeasureTiming(beats, measureDurationMicros)) {
-    return;
-  }
-  addDuration(durations[beats], order[beats],
-              prepMeasureBpm(beats, measureDurationMicros),
-              weightedDurationMicros);
-}
-
-double mostPrevalentPrepBeatBpm(
-    const std::map<int, std::map<double, long long>> &durations,
-    const std::map<int, std::vector<double>> &order, int beats) {
-  const auto durationIt = durations.find(beats);
-  const auto orderIt = order.find(beats);
-  if (durationIt == durations.end() || orderIt == order.end()) {
-    return 0.0;
-  }
-  return mostPrevalentValue(durationIt->second, orderIt->second, 0.0);
-}
-
 } // namespace
 
 namespace bms_parser {
@@ -731,42 +708,32 @@ void detail::PrepMeter::observe(int measureIdx, double scale, long long measureD
         explicitSectionRate || measureHasPrepTimingContent;
     const bool measureCanUseStartingWeight =
         measureIdx > 0 && measureHasBeatGuessSignal;
-    const int measureWeight = measureCanUseStartingWeight
-                                  ? startingMeasureWeight(saneSignalMeasures++)
-                                  : 1;
+    int measureWeight = measureCanUseStartingWeight
+                            ? startingMeasureWeight(saneSignalMeasures++)
+                            : 1;
+    if (measureHasAudibleContent &&
+        earlyAudibleMeasures < EarlyAudibleMeasureLimit) {
+      measureWeight += EarlyAudibleWeight - 1;
+      ++earlyAudibleMeasures;
+    }
     const long long weightedMeasureDuration =
         measureDuration * static_cast<long long>(measureWeight);
     addDuration(weightedBeatDurations, weightedBeatOrder, measureBeats,
                 weightedMeasureDuration);
-    addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
-                           measureBeats, measureDuration,
-                           weightedMeasureDuration);
+    const auto recordTempo = [&](int clicks) {
+      if (!isSanePrepMeasureTiming(clicks, measureDuration)) return;
+      auto &votes = temposByGridAndClicks[{measureBeats, clicks}];
+      addDuration(votes.durations, votes.order,
+                  prepMeasureBpm(clicks, measureDuration), weightedMeasureDuration);
+    };
+    recordTempo(measureBeats);
     const int timelineBeatCandidate =
         explicitSectionRate && measureBeats == 3
             ? tripleTimelineCandidate(timelineCount)
             : 0;
     if (timelineBeatCandidate != 0 &&
         timelineBeatCandidate != measureBeats) {
-      addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
-                             timelineBeatCandidate, measureDuration,
-                             weightedMeasureDuration);
-    }
-    if (measureHasAudibleContent &&
-        earlyAudibleMeasures < EarlyAudibleMeasureLimit) {
-      const long long earlyAudibleDuration =
-          measureDuration * (EarlyAudibleWeight - 1);
-      addDuration(weightedBeatDurations, weightedBeatOrder, measureBeats,
-                  earlyAudibleDuration);
-      addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
-                             measureBeats, measureDuration,
-                             earlyAudibleDuration);
-      if (timelineBeatCandidate != 0 &&
-          timelineBeatCandidate != measureBeats) {
-        addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
-                               timelineBeatCandidate, measureDuration,
-                               earlyAudibleDuration);
-      }
-      ++earlyAudibleMeasures;
+      recordTempo(timelineBeatCandidate);
     }
   }
   openingTripleCandidate.observe(
@@ -783,8 +750,11 @@ void detail::PrepMeter::apply(ChartMeta &meta) {
   meta.GuessedGridBeatsPerMeasure = opening ? 3 : mostPrevalentValue(
       weightedBeatDurations, weightedBeatOrder, 4);
   meta.GuessedBeatsPerMeasure = opening ? opening : meta.GuessedGridBeatsPerMeasure;
-  meta.GuessedBeatBpm = mostPrevalentPrepBeatBpm(
-      prepBeatBpmDurations, prepBeatBpmOrder, meta.GuessedBeatsPerMeasure);
+  const auto it = temposByGridAndClicks.find(
+      {meta.GuessedGridBeatsPerMeasure, meta.GuessedBeatsPerMeasure});
+  meta.GuessedBeatBpm = it == temposByGridAndClicks.end()
+                            ? 0.0
+                            : mostPrevalentValue(it->second.durations, it->second.order, 0.0);
 }
 
 enum Channel {

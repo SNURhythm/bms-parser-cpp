@@ -2,6 +2,7 @@
 
 #include "Chart.h"
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace bms_parser::detail {
@@ -120,8 +121,12 @@ private:
 
   std::map<int, long long> weightedBeatDurations;
   std::vector<int> weightedBeatOrder;
-  std::map<int, std::map<double, long long>> prepBeatBpmDurations;
-  std::map<int, std::vector<double>> prepBeatBpmOrder;
+  struct TempoVotes {
+    std::map<double, long long> durations;
+    std::vector<double> order;
+  };
+  // Six clicks on a three-beat grid and six on a six-beat grid have different tempos.
+  std::map<std::pair<int, int>, TempoVotes> temposByGridAndClicks;
   int saneSignalMeasures = 0;
   int earlyAudibleMeasures = 0;
   OpeningTripleCandidateTracker openingTripleCandidate;

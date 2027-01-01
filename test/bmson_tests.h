@@ -488,15 +488,20 @@ int runBmsonMeterTests() {
   struct TripleCase {
     int bars, notes, clicks;
     double bpm, chartBpm = 120;
+    int followingSixBeatBars = 0;
   };
   for (const auto &test : {TripleCase{4, 6, 3, 120}, TripleCase{5, 3, 3, 120},
                            TripleCase{5, 6, 6, 240}, TripleCase{5, 3, 3, 120.25, 120.25},
-                           TripleCase{5, 6, 6, 240.5, 120.25}}) {
+                           TripleCase{5, 6, 6, 240.5, 120.25},
+                           TripleCase{5, 6, 6, 240, 120, 50}}) {
     std::ostringstream source;
     source << R"({"version":"1.0.0","info":{"init_bpm":)" << test.chartBpm
            << R"(,"resolution":240},"lines":[)";
     for (int bar = 0; bar <= test.bars; ++bar)
       source << (bar ? "," : "") << R"({"y":)" << bar * 720 << "}";
+    // Later 6/4 bars must not supply the tempo for six clicks in 3/4.
+    for (int bar = 1; bar <= test.followingSixBeatBars; ++bar)
+      source << R"(,{"y":)" << test.bars * 720 + bar * 1440 << "}";
     source << R"(],"sound_channels":[{"name":"one.wav","notes":[)";
     for (int i = 0; i < test.bars * test.notes; ++i)
       source << (i ? "," : "") << R"({"x":1,"y":)" << i * (720 / test.notes) << "}";
