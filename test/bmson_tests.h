@@ -449,7 +449,40 @@ int runBmsonMeterTests() {
   return 0;
 }
 
+int runBracePreambleTests() {
+  bms_parser::Parser parser;
+  std::atomic_bool cancelled{false};
+  const auto text = bytesFromString("\xef\xbb\xbf{artist memo}\r\n#TITLE test\r\n#BPM 120\r\n#00011:010203\r\n");
+  for (const auto *name : {"song.BmS", "song.bml", "song.bme", "song.pMs"}) {
+    bms_parser::Chart *raw = nullptr;
+    parser.Parse(text, &raw, false, false, cancelled, name);
+    std::unique_ptr<bms_parser::Chart> chart(raw);
+    ASSERT_EQ(true, bool(chart), "text brace memo");
+    ASSERT_EQ(3, chart->Meta.TotalNotes, "text memo notes");
+    ASSERT_EQ(std::string(name) == "song.pMs" ? 9 : 5, chart->Meta.KeyMode, "text memo retains mode");
+    const auto scan = parser.Scan(text, cancelled, name);
+    ASSERT_EQ(true, bool(scan), "text memo scan");
+    ASSERT_EQ(chart->Meta.KeyMode, scan->Meta.KeyMode, "text memo scan retains mode");
+  }
+  const auto json = bytesFromString(R"({"version":"1.0.0","info":{"title":"still JSON","init_bpm":120}})");
+  for (const auto *name : {"song.BmS", "song.pMs", "song.BMSON", "song", ""}) {
+    const auto scan = parser.Scan(json, cancelled, name);
+    ASSERT_EQ(true, bool(scan), "content sniffing still accepts mislabeled or unnamed JSON");
+    ASSERT_EQ(std::string("still JSON"), scan->Meta.Title, "JSON retains metadata");
+  }
+  ASSERT_EQ(false, bool(parser.Scan(text, cancelled)), "pathless brace memo remains ambiguous");
+  ASSERT_EQ(false, bool(parser.Scan(text, cancelled, "song.bmson")), "no text fallback for bmson");
+  for (const auto *preamble : {"{", "{}", "{artist: memo}", "{\"info\":{}}"}) {
+    const auto bytes = bytesFromString(std::string(preamble) + "\n#BPM 120\n#00011:01\n");
+    ASSERT_EQ(false, bool(parser.Scan(bytes, cancelled, "song.bms")), "damaged JSON cannot switch formats");
+  }
+  cancelled = true;
+  ASSERT_EQ(false, bool(parser.Scan(text, cancelled, "song.bms")), "cancelled memo scan");
+  return 0;
+}
+
 int runBmsonTests() {
+  if (const int result = runBracePreambleTests(); result != 0) return result;
   if (const int result = runBmsonMeterTests(); result != 0) return result;
   if (const int result = runBmsonOverlapTests(); result != 0) return result;
   if (const int result = runBmsonReleaseTests(); result != 0) return result;

@@ -12,6 +12,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <tuple>
 
 namespace bms_parser::bmson {
@@ -101,6 +102,31 @@ std::size_t textStart(const std::vector<unsigned char> &bytes) {
                              bytes[i] == '\r' || bytes[i] == '\n')) ++i;
   return i;
 }
+// Some text charts start with a one-line {artist memo}. A JSON object starts
+// with a quoted key or is empty, so a valid JSON chart cannot match this form.
+bool hasTextChartPreamble(std::string_view source) {
+  const auto end = source.find_first_of("\r\n");
+  if (end == source.npos) return false;
+  const auto line = source.substr(0, end);
+  const auto close = line.find_last_not_of(" \t");
+  if (close < 2 || line[close] != '}') return false;
+  const auto memo = line.substr(1, close - 1);
+  if (memo.find_first_not_of(" \t") == memo.npos ||
+      memo.find_first_of("\"{}:\\") != memo.npos) return false;
+  const auto start = source.find_first_not_of(" \t\r\n", end);
+  if (start == source.npos || source[start] != '#') return false;
+  const auto directive = source.substr(start + 1);
+  const auto nameEnd = directive.find_first_not_of(
+      "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  if (nameEnd == 0 || nameEnd == directive.npos) return false;
+  if (directive[0] >= '0' && directive[0] <= '9') {
+    return nameEnd == 5 && directive[5] == ':' && directive.size() > 6 &&
+           directive[1] >= '0' && directive[1] <= '9' &&
+           directive[2] >= '0' && directive[2] <= '9';
+  }
+  return directive[nameEnd] == ' ' || directive[nameEnd] == '\t';
+}
+
 // Limit recursive JSON nesting before entering the vendored reader, including
 // unknown extension fields. Work is linear in source bytes, independent of y.
 bool safeJson(const std::vector<unsigned char> &bytes, std::atomic_bool &cancelled) {
@@ -728,7 +754,12 @@ bool IsSource(const std::vector<unsigned char> &bytes, const std::filesystem::pa
   auto extension = sourcePath.extension().string();
   std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; });
   const auto first = textStart(bytes);
-  return extension == ".bmson" || (first < bytes.size() && bytes[first] == '{');
+  if (extension == ".bmson") return true;
+  if (first == bytes.size() || bytes[first] != '{') return false;
+  if (extension != ".bms" && extension != ".bme" &&
+      extension != ".bml" && extension != ".pms") return true;
+  return !hasTextChartPreamble(std::string_view(
+      reinterpret_cast<const char *>(bytes.data() + first), bytes.size() - first));
 }
 std::unique_ptr<Chart> Parse(const std::vector<unsigned char> &bytes, bool ready,
                             bool metaOnly, std::atomic_bool &cancelled,
