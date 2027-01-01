@@ -417,7 +417,40 @@ int runBmsonLayerIdentityTests() {
   return 0;
 }
 
+int runBmsonMeterTests() {
+  struct MeterCase {
+    const char *lines;
+    int expected;
+  };
+  for (const auto &meter : {
+           MeterCase{R"([{"y":0},{"y":720},{"y":1440}])", 3},
+           MeterCase{R"([{"y":720},{"y":0},{"y":720},{"y":1440}])", 3},
+           MeterCase{R"([{"y":0},{"y":240},{"y":960},{"y":1680},{"y":2640}])", 3},
+           MeterCase{R"([{"y":0},{"y":720},{"y":1680},{"y":2640}])", 4},
+           MeterCase{R"([{"y":0},{"y":240}])", 4},
+           MeterCase{"[]", 4}, MeterCase{"null", 4}}) {
+    const auto bytes = bytesFromString(
+        std::string(R"({"version":"1.0.0","info":{"init_bpm":120,"resolution":240},"lines":)") +
+        meter.lines + R"(,"sound_channels":[{"name":"a.wav","notes":[{"x":1,"y":720}]}]})");
+    std::atomic_bool cancelled{false};
+    bms_parser::Parser parser;
+    for (const bool metaOnly : {false, true}) {
+      bms_parser::Chart *raw = nullptr;
+      parser.Parse(bytes, &raw, false, metaOnly, cancelled, "meter.bmson");
+      std::unique_ptr<bms_parser::Chart> chart(raw);
+      ASSERT_EQ(true, bool(chart), "bmson meter parse");
+      ASSERT_EQ(meter.expected, chart->Meta.GuessedBeatsPerMeasure, "bmson measure beats");
+      ASSERT_EQ(1500000LL, chart->Meta.PlayLength, "bmson meter preserves note time");
+    }
+    const auto scan = parser.Scan(bytes, cancelled, "meter.bmson");
+    ASSERT_EQ(true, bool(scan), "bmson meter scan");
+    ASSERT_EQ(meter.expected, scan->Meta.GuessedBeatsPerMeasure, "bmson scanned measure beats");
+  }
+  return 0;
+}
+
 int runBmsonTests() {
+  if (const int result = runBmsonMeterTests(); result != 0) return result;
   if (const int result = runBmsonOverlapTests(); result != 0) return result;
   if (const int result = runBmsonReleaseTests(); result != 0) return result;
   if (const int result = runBmsonReferencedSoundTests(); result != 0) return result;

@@ -15,6 +15,7 @@
  */
 
 #include "Parser.h"
+#include "PrepMeter.h"
 #include "BmsonParser.h"
 #include "JavaCharset.h"
 #include "EucKrConverter.h"
@@ -660,111 +661,6 @@ int startingMeasureWeight(int saneSignalMeasureIndex) {
   return std::max(1, StartingMeasureWeight >> shift);
 }
 
-int tripleTimelineCandidate(int timelineCount) {
-  if (timelineCount >= 6) {
-    return 6;
-  }
-  if (timelineCount == 3) {
-    return 3;
-  }
-  return 0;
-}
-
-struct OpeningTripleCandidateTracker {
-  enum class State {
-    Searching,
-    CountingRun,
-    Finalized,
-  };
-
-  static constexpr int MinTimelineSignalMeasures = 4;
-
-  State state = State::Searching;
-  int threeTimelineMeasures = 0;
-  int sixTimelineMeasures = 0;
-  int signalMeasures = 0;
-  int candidate = 0;
-  bool pairedTripleLeadIn = false;
-  bool previousExplicitSix = false;
-  bool secondPreviousExplicitSix = false;
-
-  void observe(int measureIdx, int beats, bool explicitSectionRate,
-               bool hasPrepTimingContent, int prepTimingTimelineCount) {
-    const bool explicitSix = explicitSectionRate && beats == 6;
-    if (state == State::CountingRun &&
-        !(explicitSectionRate && hasPrepTimingContent && beats == 3)) {
-      finalizeRun();
-    }
-
-    if (state == State::Searching && measureIdx > 0) {
-      if (!explicitSectionRate && !hasPrepTimingContent) {
-        rememberExplicitSix(explicitSix);
-        return;
-      }
-      if (!hasPrepTimingContent) {
-        rememberExplicitSix(explicitSix);
-        return;
-      }
-      if (!explicitSectionRate || beats != 3) {
-        if (explicitSix && previousExplicitSix) {
-          rememberExplicitSix(explicitSix);
-          return;
-        }
-        state = State::Finalized;
-        rememberExplicitSix(explicitSix);
-        return;
-      }
-
-      state = State::CountingRun;
-      pairedTripleLeadIn = previousExplicitSix && secondPreviousExplicitSix;
-    }
-
-    if (state == State::CountingRun) {
-      addTimelineSignal(prepTimingTimelineCount);
-    }
-
-    rememberExplicitSix(explicitSix);
-  }
-
-  void finalize() {
-    if (state == State::CountingRun) {
-      finalizeRun();
-    }
-  }
-
-private:
-  void addTimelineSignal(int timelineCount) {
-    const int timelineCandidate = tripleTimelineCandidate(timelineCount);
-    if (timelineCandidate == 3) {
-      ++threeTimelineMeasures;
-      ++signalMeasures;
-    } else if (timelineCandidate == 6) {
-      ++sixTimelineMeasures;
-      ++signalMeasures;
-    }
-  }
-
-  void finalizeRun() {
-    if (signalMeasures < MinTimelineSignalMeasures) {
-      candidate = 0;
-    } else if (pairedTripleLeadIn) {
-      candidate = 3;
-    } else if (sixTimelineMeasures > threeTimelineMeasures) {
-      candidate = 6;
-    } else if (threeTimelineMeasures > sixTimelineMeasures) {
-      candidate = 3;
-    } else {
-      candidate = 0;
-    }
-    state = State::Finalized;
-  }
-
-  void rememberExplicitSix(bool explicitSix) {
-    secondPreviousExplicitSix = previousExplicitSix;
-    previousExplicitSix = explicitSix;
-  }
-};
-
 template <typename T>
 void addDuration(std::map<T, long long> &durations, std::vector<T> &order,
                  T key, long long durationMicros) {
@@ -833,6 +729,70 @@ int guessedBeatsPerMeasure(const std::map<int, long long> &durations,
 } // namespace
 
 namespace bms_parser {
+void detail::PrepMeter::observe(int measureIdx, double scale, long long measureDuration,
+                                bool explicitSectionRate, int timelineCount,
+                                bool measureHasAudibleContent) {
+  const int measureBeats = guessedBeatsForScale(scale);
+  const bool measureHasPrepTimingContent = timelineCount != 0;
+  if (isSanePrepMeasureTiming(measureBeats, measureDuration)) {
+    const bool measureHasBeatGuessSignal =
+        explicitSectionRate || measureHasPrepTimingContent;
+    const bool measureCanUseStartingWeight =
+        measureIdx > 0 && measureHasBeatGuessSignal;
+    const int measureWeight = measureCanUseStartingWeight
+                                  ? startingMeasureWeight(saneSignalMeasures++)
+                                  : 1;
+    const long long weightedMeasureDuration =
+        measureDuration * static_cast<long long>(measureWeight);
+    addDuration(weightedBeatDurations, weightedBeatOrder, measureBeats,
+                weightedMeasureDuration);
+    addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
+                           measureBeats, measureDuration,
+                           weightedMeasureDuration);
+    const int timelineBeatCandidate =
+        explicitSectionRate && measureBeats == 3
+            ? tripleTimelineCandidate(timelineCount)
+            : 0;
+    if (timelineBeatCandidate != 0 &&
+        timelineBeatCandidate != measureBeats) {
+      addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
+                             timelineBeatCandidate, measureDuration,
+                             weightedMeasureDuration);
+    }
+    if (measureHasAudibleContent &&
+        earlyAudibleMeasures < EarlyAudibleMeasureLimit) {
+      const long long earlyAudibleDuration =
+          measureDuration * (EarlyAudibleWeight - 1);
+      addDuration(weightedBeatDurations, weightedBeatOrder, measureBeats,
+                  earlyAudibleDuration);
+      addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
+                             measureBeats, measureDuration,
+                             earlyAudibleDuration);
+      if (timelineBeatCandidate != 0 &&
+          timelineBeatCandidate != measureBeats) {
+        addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
+                               timelineBeatCandidate, measureDuration,
+                               earlyAudibleDuration);
+      }
+      ++earlyAudibleMeasures;
+    }
+  }
+  openingTripleCandidate.observe(
+      measureIdx, measureBeats, explicitSectionRate,
+      measureHasPrepTimingContent,
+      timelineCount);
+}
+
+int detail::PrepMeter::beats() {
+  openingTripleCandidate.finalize();
+  return guessedBeatsPerMeasure(weightedBeatDurations, weightedBeatOrder,
+                                openingTripleCandidate.candidate);
+}
+
+double detail::PrepMeter::beatBpm(int beats) const {
+  return mostPrevalentPrepBeatBpm(prepBeatBpmDurations, prepBeatBpmOrder, beats);
+}
+
 enum Channel {
   LaneAutoplay = 1,
   SectionRate = 2,
@@ -1531,13 +1491,7 @@ void Parser::ParseInternal(const std::vector<unsigned char> &bytes, Chart **char
   double measureBeatPosition = 0;
   std::map<double, long long> bpmDurations;
   std::vector<double> bpmOrder;
-  std::map<int, long long> weightedBeatDurations;
-  std::vector<int> weightedBeatOrder;
-  std::map<int, std::map<double, long long>> prepBeatBpmDurations;
-  std::map<int, std::vector<double>> prepBeatBpmOrder;
-  int saneSignalMeasures = 0;
-  int earlyAudibleMeasures = 0;
-  OpeningTripleCandidateTracker openingTripleCandidate;
+  detail::PrepMeter prepMeter;
   // Only the unique count is used. Reuse contiguous scratch storage instead
   // of allocating a tree node for every distinct position in every measure.
   auto &prepTimingPositions = buffers.prepTimingPositions;
@@ -1557,7 +1511,6 @@ void Parser::ParseInternal(const std::vector<unsigned char> &bytes, Chart **char
     auto ownedMeasure = materialize ? std::make_unique<Measure>() : nullptr;
     auto measure = materialize ? ownedMeasure.get() : &scratchMeasure;
     bool explicitSectionRate = false;
-    bool measureHasPrepTimingContent = false;
     bool measureHasAudibleContent = false;
     prepTimingPositions.clear();
     // The previous measure's map is already destroyed. Non-retained timelines
@@ -1752,7 +1705,6 @@ void Parser::ParseInternal(const std::vector<unsigned char> &bytes, Chart **char
             static_cast<double>(positionDenominator);
 
         if (channelCanAnchorPrepTiming) {
-          measureHasPrepTimingContent = true;
           prepTimingPositions.emplace_back(positionNumerator, positionDenominator);
         }
         if (channelHasAudibleContent) {
@@ -2035,61 +1987,14 @@ void Parser::ParseInternal(const std::vector<unsigned char> &bytes, Chart **char
     addDuration(bpmDurations, bpmOrder, currentBpm,
                 javaLong(std::round(finalInterval)));
     timePassed += finalInterval;
-    const int measureBeats = guessedBeatsForScale(measure->Scale);
     const long long measureDuration =
         javaLong(timePassed) - measure->Timing;
     std::sort(prepTimingPositions.begin(), prepTimingPositions.end());
     prepTimingPositions.erase(
         std::unique(prepTimingPositions.begin(), prepTimingPositions.end()),
         prepTimingPositions.end());
-    if (isSanePrepMeasureTiming(measureBeats, measureDuration)) {
-      const bool measureHasBeatGuessSignal =
-          explicitSectionRate || measureHasPrepTimingContent;
-      const bool measureCanUseStartingWeight =
-          measureIdx > 0 && measureHasBeatGuessSignal;
-      const int measureWeight = measureCanUseStartingWeight
-                                    ? startingMeasureWeight(saneSignalMeasures++)
-                                    : 1;
-      const long long weightedMeasureDuration =
-          measureDuration * static_cast<long long>(measureWeight);
-      addDuration(weightedBeatDurations, weightedBeatOrder, measureBeats,
-                  weightedMeasureDuration);
-      addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
-                             measureBeats, measureDuration,
-                             weightedMeasureDuration);
-      const int timelineBeatCandidate =
-          explicitSectionRate && measureBeats == 3
-              ? tripleTimelineCandidate(
-                    static_cast<int>(prepTimingPositions.size()))
-              : 0;
-      if (timelineBeatCandidate != 0 &&
-          timelineBeatCandidate != measureBeats) {
-        addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
-                               timelineBeatCandidate, measureDuration,
-                               weightedMeasureDuration);
-      }
-      if (measureHasAudibleContent &&
-          earlyAudibleMeasures < EarlyAudibleMeasureLimit) {
-        const long long earlyAudibleDuration =
-            measureDuration * (EarlyAudibleWeight - 1);
-        addDuration(weightedBeatDurations, weightedBeatOrder, measureBeats,
-                    earlyAudibleDuration);
-        addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
-                               measureBeats, measureDuration,
-                               earlyAudibleDuration);
-        if (timelineBeatCandidate != 0 &&
-            timelineBeatCandidate != measureBeats) {
-          addPrepBeatBpmDuration(prepBeatBpmDurations, prepBeatBpmOrder,
-                                 timelineBeatCandidate, measureDuration,
-                                 earlyAudibleDuration);
-        }
-        ++earlyAudibleMeasures;
-      }
-    }
-    openingTripleCandidate.observe(
-        measureIdx, measureBeats, explicitSectionRate,
-        measureHasPrepTimingContent,
-        static_cast<int>(prepTimingPositions.size()));
+    prepMeter.observe(measureIdx, measure->Scale, measureDuration, explicitSectionRate,
+                      static_cast<int>(prepTimingPositions.size()), measureHasAudibleContent);
     measureBeatPosition += measure->Scale;
     if (!parsedNotes.advance(*new_chart, materialize, measureBeatPosition)) return;
 
@@ -2142,13 +2047,8 @@ void Parser::ParseInternal(const std::vector<unsigned char> &bytes, Chart **char
   new_chart->Meta.MaxBpm = maxBpm;
   new_chart->Meta.MostPrevalentBpm =
       mostPrevalentValue(bpmDurations, bpmOrder, new_chart->Meta.Bpm);
-  openingTripleCandidate.finalize();
-  const int guessedBeats =
-      guessedBeatsPerMeasure(weightedBeatDurations, weightedBeatOrder,
-                             openingTripleCandidate.candidate);
-  new_chart->Meta.GuessedBeatsPerMeasure = guessedBeats;
-  new_chart->Meta.GuessedBeatBpm = mostPrevalentPrepBeatBpm(
-      prepBeatBpmDurations, prepBeatBpmOrder, guessedBeats);
+  new_chart->Meta.GuessedBeatsPerMeasure = prepMeter.beats();
+  new_chart->Meta.GuessedBeatBpm = prepMeter.beatBpm(new_chart->Meta.GuessedBeatsPerMeasure);
   if (bCancelled) return;
   *chart = ownedChart.release();
 

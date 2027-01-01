@@ -1,4 +1,5 @@
 #include "BmsonParser.h"
+#include "PrepMeter.h"
 #include "LongNote.h"
 #include "SHA256.h"
 #include "md5.h"
@@ -123,7 +124,7 @@ struct Position {
   double stop = 0;
   double scroll = 1;
   bool scrollChange = false;
-  bool bar = false;
+  bool bar = false, audible = false;
   int bga = -1, layer = -1;
   std::optional<BgaEvent> bgaEvent;
   long long time = 0, stopMicros = 0;
@@ -269,8 +270,8 @@ std::unique_ptr<Chart> decode(const std::vector<unsigned char> &bytes,
       n.up = boolean(field(value, "up"));
       n.type = signedInt(field(value, "t"));
       if (n.type < 0 || n.type > 3) n.type = 0;
-      positions[n.y];
-      if (n.length > 0 && n.lane >= 0) positions[n.y + n.length];
+      positions[n.y].audible = true;
+      if (n.length > 0 && n.lane >= 0) positions[n.y + n.length].audible = true;
       channel.notes.push_back(n);
     }
     std::stable_sort(channel.notes.begin(), channel.notes.end(), [](const auto &a, const auto &b) { return a.y < b.y; });
@@ -288,7 +289,7 @@ std::unique_ptr<Chart> decode(const std::vector<unsigned char> &bytes,
         check();
         const auto y = tick(field(value, "y"));
         const auto lane = laneFor(field(value, "x"));
-        positions[y];
+        positions[y].audible = true;
         if (lane < 0) continue;
         const double damage = isMine ? number(field(value, "damage")) : 0;
         if (std::abs(damage) > std::numeric_limits<float>::max()) return {};
@@ -418,6 +419,12 @@ std::unique_ptr<Chart> decode(const std::vector<unsigned char> &bytes,
   long double elapsed = ready ? 240000000.0L / bpm : 0;
   (void)micros(elapsed);
   Tick previous = 0;
+  detail::PrepMeter prepMeter;
+  const bool authoredBars = !lines.is<json::null>();
+  Tick barStart = 0;
+  long long barTime = micros(elapsed);
+  int barIndex = 0, signalCount = 0;
+  bool audible = false;
   std::map<double, long double> bpmDurations;
   for (auto &[y, pos] : positions) {
     check();
@@ -425,6 +432,19 @@ std::unique_ptr<Chart> decode(const std::vector<unsigned char> &bytes,
     elapsed += delta;
     bpmDurations[bpm] += delta;
     pos.time = micros(elapsed);
+    if (authoredBars) {
+      // The generated end position is not evidence of a complete final bar.
+      if (pos.bar && y > barStart) {
+        prepMeter.observe(barIndex++, double(y - barStart) / measureTicks, pos.time - barTime,
+                          true, signalCount, audible);
+        barStart = y;
+        barTime = pos.time;
+        signalCount = 0;
+        audible = false;
+      }
+      if (pos.audible || pos.bpm > 0 || pos.stop > 0 || pos.scrollChange) ++signalCount;
+      audible = audible || pos.audible;
+    }
     if (pos.bpm > 0) bpm = pos.bpm;
     if (pos.scrollChange) scroll = pos.scroll;
     pos.effectiveBpm = bpm;
@@ -446,6 +466,7 @@ std::unique_ptr<Chart> decode(const std::vector<unsigned char> &bytes,
   for (const auto &[tempo, duration] : bpmDurations) {
     if (duration > longest) { longest = duration; meta.MostPrevalentBpm = tempo; }
   }
+  if (authoredBars) meta.GuessedBeatsPerMeasure = prepMeter.beats();
   meta.GuessedBeatBpm = meta.MostPrevalentBpm;
   if (scan) scan->HasBga = !chart->BmpTable.empty();
   const bool materialize = !metaOnly && !scan;
