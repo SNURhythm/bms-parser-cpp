@@ -674,6 +674,7 @@ std::unique_ptr<Chart> decode(const std::vector<unsigned char> &bytes,
     if (measure) measure->Scale = double(end - measureStart) / measureTicks;
     for (const auto &[y, wav] : background) timelines.at(y)->AddBackgroundNote(new Note(wav));
   }
+  bool hasHcn = false, hasSelectableLn = false;
   for (const auto &[key, note] : playable) {
     check();
     const auto [y, lane] = key;
@@ -685,6 +686,8 @@ std::unique_ptr<Chart> decode(const std::vector<unsigned char> &bytes,
         (count == 2 && IsCountedNoteTime(positions.at(note.end).time) ? 1 : 0);
     meta.TotalNotes += counted;
     if (isLong) {
+      hasHcn |= type == LongNoteType::HellChargeNote;
+      hasSelectableLn |= type == LongNoteType::Undefined;
       if (scratch) meta.TotalBackSpinNotes += counted;
       else meta.TotalLongNotes += counted;
     } else if (scratch) meta.TotalScratchNotes += counted;
@@ -700,6 +703,8 @@ std::unique_ptr<Chart> decode(const std::vector<unsigned char> &bytes,
       timelines.at(note.end)->SetNote(lane, tail.release());
     } else timelines.at(y)->SetNote(lane, new Note(note.wav));
   }
+  // Only surviving long-note heads can affect HCN recovery in autoplay.
+  meta.Values["bmson.hcn"] = hasHcn ? "always" : hasSelectableLn ? "selectable" : "none";
   for (const auto &[key, note] : hidden) {
     check();
     chart->ReferencedWavTable[note.source] = chart->WavTable.at(note.source);

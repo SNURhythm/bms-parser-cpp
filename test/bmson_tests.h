@@ -417,6 +417,41 @@ int runBmsonLayerIdentityTests() {
   return 0;
 }
 
+int runBmsonHcnTests() {
+  struct Case {
+    int mode;
+    const char *notes;
+    const char *expected;
+  };
+  for (const auto &test : {
+           Case{1, R"({"x":1,"y":0,"l":480,"t":3})", "always"},
+           Case{3, R"({"x":8,"y":0,"l":480})", "always"},
+           Case{0, R"({"x":1,"y":0,"l":480})", "selectable"},
+           Case{0, R"({"x":1,"y":0,"l":480,"t":3},{"x":2,"y":0,"l":480})", "always"},
+           Case{3, R"({"x":1,"y":0,"t":3})", "none"},
+           Case{3, R"({"x":1,"y":0,"l":480,"t":2})", "none"},
+           // The interior hold becomes BGM. Neither it nor a release can add HCN.
+           Case{0, R"({"x":1,"y":0,"l":480,"t":1},{"x":1,"y":240,"l":120,"t":3},
+                     {"x":1,"y":480,"up":true,"t":3},{"x":0,"y":0,"l":240,"t":3})", "none"}}) {
+    const auto bytes = bytesFromString(
+        R"({"version":"1.0.0","info":{"init_bpm":120,"ln_type":)" + std::to_string(test.mode) +
+        R"(},"sound_channels":[{"name":"hold.wav","notes":[)" + test.notes + "]}]}");
+    bms_parser::Parser parser;
+    std::atomic_bool cancelled{false};
+    for (bool metaOnly : {false, true}) {
+      bms_parser::Chart *raw = nullptr;
+      parser.Parse(bytes, &raw, false, metaOnly, cancelled, "hcn.bmson");
+      std::unique_ptr<bms_parser::Chart> chart(raw);
+      ASSERT_EQ(true, bool(chart), "bmson HCN parse");
+      ASSERT_EQ(std::string(test.expected), chart->Meta.Values["bmson.hcn"], "effective bmson HCN");
+    }
+    const auto scan = parser.Scan(bytes, cancelled, "hcn.bmson");
+    ASSERT_EQ(true, bool(scan), "bmson HCN scan");
+    ASSERT_EQ(std::string(test.expected), scan->Meta.Values.at("bmson.hcn"), "scanned bmson HCN");
+  }
+  return 0;
+}
+
 int runBmsonMeterTests() {
   struct MeterCase {
     const char *lines;
@@ -483,6 +518,7 @@ int runBracePreambleTests() {
 
 int runBmsonTests() {
   if (const int result = runBracePreambleTests(); result != 0) return result;
+  if (const int result = runBmsonHcnTests(); result != 0) return result;
   if (const int result = runBmsonMeterTests(); result != 0) return result;
   if (const int result = runBmsonOverlapTests(); result != 0) return result;
   if (const int result = runBmsonReleaseTests(); result != 0) return result;
