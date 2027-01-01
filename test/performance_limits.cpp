@@ -2,6 +2,7 @@
 // full timeline/note graph. Inputs are allocated before measurement; requested
 // live C++ heap is tracked separately from any throughput benchmark.
 #include "../src/Parser.h"
+#include "../src/Modifier.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
@@ -146,7 +147,35 @@ int testBmsonLayers() {
   return 0;
 }
 
+int testModifierScratchReuse() {
+  std::string text = "#BPM 120\n#00019:01\n#00111:";
+  for (int note = 0; note < 4096; ++note) text += "01";
+  text += '\n';
+  std::atomic_bool cancelled{false};
+  bms_parser::Parser parser;
+  bms_parser::Chart *raw = nullptr;
+  parser.Parse(std::vector<unsigned char>(text.begin(), text.end()), &raw,
+               false, false, cancelled);
+  const std::unique_ptr<bms_parser::Chart> chart(raw);
+  if (!chart || chart->Meta.TotalNotes != 4097) return 1;
+  bms_parser::MirrorModifier mirror;
+  bms_parser::LaneAssignModifier assign("S7654321");
+  const auto check = [&](bms_parser::BaseModifier &modifier) {
+    allocationCount = 0;
+    measuring = true;
+    modifier.Modify(*chart);
+    measuring = false;
+    std::cout << modifier.Name() << ": 4097 notes, " << allocationCount
+              << " allocations\n";
+    return allocationCount < 128 && chart->Meta.TotalNotes == 4097;
+  };
+  const bool mirrored = check(mirror);
+  const bool assigned = check(assign);
+  return mirrored && assigned ? 0 : 1;
+}
+
 int main() {
+  if (testModifierScratchReuse() != 0) return 1;
   if (testBmsonLayers() != 0) return 1;
   if (testWorkspaceReuse() != 0) return 1;
   std::string text = "#TITLE scan memory budget\n#BPM 150\n#WAV01 note.wav\n";

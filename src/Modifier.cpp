@@ -84,22 +84,22 @@ int ThresholdMillisFromBpm(int thresholdBpm) {
   return 100;
 }
 
-bool IsScratchLane(const ChartMeta &meta, int lane) {
-  const auto scratchLanes = meta.GetScratchLaneIndices();
-  return std::find(scratchLanes.begin(), scratchLanes.end(), lane) !=
-         scratchLanes.end();
+template <typename Visit>
+void ForEachTimeLine(const Chart &chart, Visit visit) {
+  for (const auto *measure : chart.Measures) {
+    if (!measure) continue;
+    for (auto *timeline : measure->TimeLines) {
+      if (timeline) visit(timeline);
+    }
+  }
 }
 
-std::vector<TimeLine *> GetAllTimeLines(Chart &chart) {
-  std::vector<TimeLine *> timelines;
-  for (auto *measure : chart.Measures) {
-    if (measure == nullptr) {
-      continue;
-    }
-    timelines.insert(timelines.end(), measure->TimeLines.begin(),
-                     measure->TimeLines.end());
-  }
-  return timelines;
+size_t MaximumLaneCount(const Chart &chart) {
+  size_t count = 0;
+  ForEachTimeLine(chart, [&](const TimeLine *timeline) {
+    count = std::max(count, timeline->Notes.size());
+  });
+  return count;
 }
 
 void AssignNote(TimeLine &timeline, int lane, Note *note) {
@@ -124,6 +124,26 @@ void AssignLandmineNote(TimeLine &timeline, int lane, LandmineNote *note) {
     note->Lane = lane;
     note->Timeline = &timeline;
   }
+}
+
+// A permutation must read all lanes from the same pre-modification state.
+// Reuse the three buffers across timelines, including their hidden notes.
+void ApplyLaneMap(Chart &chart, const std::vector<int> &laneMap) {
+  std::vector<Note *> notes;
+  std::vector<Note *> hidden;
+  std::vector<LandmineNote *> mines;
+  ForEachTimeLine(chart, [&](TimeLine *timeline) {
+    notes = timeline->Notes;
+    hidden = timeline->InvisibleNotes;
+    mines = timeline->LandmineNotes;
+    for (size_t lane = 0; lane < laneMap.size() && lane < notes.size(); ++lane) {
+      const int source = laneMap[lane];
+      if (source < 0 || source >= static_cast<int>(notes.size())) continue;
+      AssignNote(*timeline, static_cast<int>(lane), notes[source]);
+      AssignHiddenNote(*timeline, static_cast<int>(lane), hidden[source]);
+      AssignLandmineNote(*timeline, static_cast<int>(lane), mines[source]);
+    }
+  });
 }
 
 bool HasAnyLaneNote(const TimeLine &timeline) {
@@ -654,8 +674,12 @@ void BaseModifier::RecalculateNoteCounts(Chart &chart) {
   int totalBackSpinNotes = 0;
   int totalLandmineNotes = 0;
 
-  for (const auto *timeline : GetAllTimeLines(chart)) {
-    if (!IsCountedNoteTime(timeline->Timing)) continue;
+  const auto scratches = chart.Meta.GetScratchLaneIndices();
+  const auto isScratch = [&](int lane) {
+    return std::find(scratches.begin(), scratches.end(), lane) != scratches.end();
+  };
+  ForEachTimeLine(chart, [&](const TimeLine *timeline) {
+    if (!IsCountedNoteTime(timeline->Timing)) return;
     for (size_t lane = 0; lane < timeline->Notes.size(); ++lane) {
       const Note *note = timeline->Notes[lane];
       if (note == nullptr) continue;
@@ -670,12 +694,12 @@ void BaseModifier::RecalculateNoteCounts(Chart &chart) {
         continue;
       ++totalNotes;
       if (ln) {
-        if (IsScratchLane(chart.Meta, static_cast<int>(lane))) {
+        if (isScratch(static_cast<int>(lane))) {
           ++totalBackSpinNotes;
         } else {
           ++totalLongNotes;
         }
-      } else if (IsScratchLane(chart.Meta, static_cast<int>(lane))) {
+      } else if (isScratch(static_cast<int>(lane))) {
         ++totalScratchNotes;
       }
     }
@@ -684,7 +708,7 @@ void BaseModifier::RecalculateNoteCounts(Chart &chart) {
         ++totalLandmineNotes;
       }
     }
-  }
+  });
 
   chart.Meta.TotalNotes = totalNotes;
   chart.Meta.TotalLongNotes = totalLongNotes;
@@ -824,35 +848,14 @@ void LaneShuffleModifier::Modify(Chart &chart) {
     return;
   }
 
-  size_t laneCount = 0;
-  for (const auto *timeline : GetAllTimeLines(chart)) {
-    laneCount = std::max(laneCount, timeline->Notes.size());
-  }
-  const auto laneMap = MakeLaneMap(chart, keys, laneCount);
+  const auto laneCount = MaximumLaneCount(chart);
+  auto laneMap = MakeLaneMap(chart, keys, laneCount);
   if (laneMap.empty()) {
     ClearLaneMap();
     return;
   }
-  SetLaneMap(laneMap);
-
-  for (auto *timeline : GetAllTimeLines(chart)) {
-    std::vector<Note *> notes = timeline->Notes;
-    std::vector<Note *> hiddenNotes = timeline->InvisibleNotes;
-    std::vector<LandmineNote *> landmineNotes = timeline->LandmineNotes;
-
-    for (size_t lane = 0; lane < laneMap.size() && lane < notes.size();
-         ++lane) {
-      const int sourceLane = laneMap[lane];
-      if (sourceLane < 0 || sourceLane >= static_cast<int>(notes.size())) {
-        continue;
-      }
-      AssignNote(*timeline, static_cast<int>(lane), notes[sourceLane]);
-      AssignHiddenNote(*timeline, static_cast<int>(lane),
-                       hiddenNotes[sourceLane]);
-      AssignLandmineNote(*timeline, static_cast<int>(lane),
-                         landmineNotes[sourceLane]);
-    }
-  }
+  ApplyLaneMap(chart, laneMap);
+  SetLaneMap(std::move(laneMap));
   RecalculateNoteCounts(chart);
 }
 
@@ -946,10 +949,7 @@ void LaneAssignModifier::Modify(Chart &chart) {
     return;
   }
 
-  size_t laneCount = 0;
-  for (const auto *timeline : GetAllTimeLines(chart)) {
-    laneCount = std::max(laneCount, timeline->Notes.size());
-  }
+  const auto laneCount = MaximumLaneCount(chart);
   std::vector<int> laneMap(laneCount);
   for (size_t lane = 0; lane < laneMap.size(); ++lane) {
     laneMap[lane] = static_cast<int>(lane);
@@ -961,27 +961,8 @@ void LaneAssignModifier::Modify(Chart &chart) {
       laneMap[static_cast<size_t>(destinationLane)] = sourceLanes[i];
     }
   }
+  ApplyLaneMap(chart, laneMap);
   SetLaneMap(std::move(laneMap));
-
-  for (auto *timeline : GetAllTimeLines(chart)) {
-    std::vector<Note *> notes = timeline->Notes;
-    std::vector<Note *> hiddenNotes = timeline->InvisibleNotes;
-    std::vector<LandmineNote *> landmineNotes = timeline->LandmineNotes;
-
-    for (size_t i = 0; i < destinationLanes.size(); ++i) {
-      const int destinationLane = destinationLanes[i];
-      const int sourceLane = sourceLanes[i];
-      if (destinationLane < 0 || sourceLane < 0 ||
-          destinationLane >= static_cast<int>(notes.size()) ||
-          sourceLane >= static_cast<int>(notes.size())) {
-        continue;
-      }
-      AssignNote(*timeline, destinationLane, notes[sourceLane]);
-      AssignHiddenNote(*timeline, destinationLane, hiddenNotes[sourceLane]);
-      AssignLandmineNote(*timeline, destinationLane,
-                         landmineNotes[sourceLane]);
-    }
-  }
   RecalculateNoteCounts(chart);
 }
 
@@ -1007,11 +988,11 @@ void NoteShuffleModifier::Modify(Chart &chart) {
   TimelineNoteRandomizer randomizer(lanes, GetSeed(), KeyRepeatThresholdMillis,
                                     AllScratch, Spiral, scratchLanes,
                                     GetPlayer(), chart.Meta.IsDP);
-  for (auto *timeline : GetAllTimeLines(chart)) {
+  ForEachTimeLine(chart, [&](TimeLine *timeline) {
     if (HasAnyLaneNote(*timeline)) {
       randomizer.Permutate(*timeline);
     }
-  }
+  });
   RecalculateNoteCounts(chart);
 }
 
