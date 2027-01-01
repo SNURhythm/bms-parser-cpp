@@ -72,6 +72,9 @@ public:
   double MostPrevalentBpm = 0;
   double GuessedBeatBpm = 0;
   int GuessedBeatsPerMeasure = 4;
+  // Quarter-note grid before any subdivision of the preparation clicks.
+  // Zero means this metadata has no separate grid estimate.
+  int GuessedGridBeatsPerMeasure = 0;
   int Player = 1;
   int KeyMode = 5;
   bool IsDP = false;

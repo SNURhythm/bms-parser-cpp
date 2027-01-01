@@ -492,8 +492,14 @@ std::unique_ptr<Chart> decode(const std::vector<unsigned char> &bytes,
   for (const auto &[tempo, duration] : bpmDurations) {
     if (duration > longest) { longest = duration; meta.MostPrevalentBpm = tempo; }
   }
-  if (authoredBars) meta.GuessedBeatsPerMeasure = prepMeter.beats();
-  meta.GuessedBeatBpm = meta.MostPrevalentBpm;
+  prepMeter.apply(meta);
+  // The meter votes in whole BPM. Keep bmson's exact tempo when it matches
+  // that vote, and fall back to the chart tempo for an unmeasured grid.
+  const double subdivision = double(meta.GuessedBeatsPerMeasure) / meta.GuessedGridBeatsPerMeasure;
+  const double exactBpm = meta.MostPrevalentBpm * subdivision;
+  if ((meta.GuessedBeatBpm == 0 && subdivision == 1) ||
+      std::abs(meta.GuessedBeatBpm - exactBpm) <= 0.5)
+    meta.GuessedBeatBpm = exactBpm;
   if (scan) scan->HasBga = !chart->BmpTable.empty();
   const bool materialize = !metaOnly && !scan;
   int nextWav = static_cast<int>(chart->WavTable.size()) + 1;

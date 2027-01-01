@@ -462,6 +462,7 @@ int runBmsonMeterTests() {
            MeterCase{R"([{"y":720},{"y":0},{"y":720},{"y":1440}])", 3},
            MeterCase{R"([{"y":0},{"y":240},{"y":960},{"y":1680},{"y":2640}])", 3},
            MeterCase{R"([{"y":0},{"y":720},{"y":1680},{"y":2640}])", 4},
+           MeterCase{R"([{"y":0},{"y":1440},{"y":2880}])", 6},
            MeterCase{R"([{"y":0},{"y":240}])", 4},
            MeterCase{"[]", 4}, MeterCase{"null", 4}}) {
     const auto bytes = bytesFromString(
@@ -475,11 +476,48 @@ int runBmsonMeterTests() {
       std::unique_ptr<bms_parser::Chart> chart(raw);
       ASSERT_EQ(true, bool(chart), "bmson meter parse");
       ASSERT_EQ(meter.expected, chart->Meta.GuessedBeatsPerMeasure, "bmson measure beats");
+      ASSERT_EQ(meter.expected, chart->Meta.GuessedGridBeatsPerMeasure, "bmson grid beats");
+      ASSERT_EQ(120.0, chart->Meta.GuessedBeatBpm, "bmson undivided prep tempo");
       ASSERT_EQ(1500000LL, chart->Meta.PlayLength, "bmson meter preserves note time");
     }
     const auto scan = parser.Scan(bytes, cancelled, "meter.bmson");
     ASSERT_EQ(true, bool(scan), "bmson meter scan");
     ASSERT_EQ(meter.expected, scan->Meta.GuessedBeatsPerMeasure, "bmson scanned measure beats");
+  }
+  struct TripleCase {
+    int bars, notes, clicks;
+    double bpm, chartBpm = 120;
+  };
+  for (const auto &test : {TripleCase{4, 6, 3, 120}, TripleCase{5, 3, 3, 120},
+                           TripleCase{5, 6, 6, 240}, TripleCase{5, 3, 3, 120.25, 120.25},
+                           TripleCase{5, 6, 6, 240.5, 120.25}}) {
+    std::ostringstream source;
+    source << R"({"version":"1.0.0","info":{"init_bpm":)" << test.chartBpm
+           << R"(,"resolution":240},"lines":[)";
+    for (int bar = 0; bar <= test.bars; ++bar)
+      source << (bar ? "," : "") << R"({"y":)" << bar * 720 << "}";
+    source << R"(],"sound_channels":[{"name":"one.wav","notes":[)";
+    for (int i = 0; i < test.bars * test.notes; ++i)
+      source << (i ? "," : "") << R"({"x":1,"y":)" << i * (720 / test.notes) << "}";
+    source << "]}]}";
+    const auto bytes = bytesFromString(source.str());
+    bms_parser::Parser parser;
+    std::atomic_bool cancelled{false};
+    for (bool metaOnly : {false, true}) {
+      bms_parser::Chart *raw = nullptr;
+      parser.Parse(bytes, &raw, false, metaOnly, cancelled, "triple.bmson");
+      std::unique_ptr<bms_parser::Chart> chart(raw);
+      ASSERT_EQ(true, bool(chart), "triple bmson parse");
+      ASSERT_EQ(test.clicks, chart->Meta.GuessedBeatsPerMeasure, "triple bmson prep clicks");
+      ASSERT_EQ(test.bpm, chart->Meta.GuessedBeatBpm, "triple bmson prep tempo");
+      ASSERT_EQ(3, chart->Meta.GuessedGridBeatsPerMeasure, "triple bmson grid beats");
+      ASSERT_EQ(test.chartBpm, chart->Meta.MostPrevalentBpm, "triple bmson retains authored tempo");
+    }
+    const auto scan = parser.Scan(bytes, cancelled, "triple.bmson");
+    ASSERT_EQ(true, bool(scan), "triple bmson scan");
+    ASSERT_EQ(test.clicks, scan->Meta.GuessedBeatsPerMeasure, "scanned triple bmson prep clicks");
+    ASSERT_EQ(test.bpm, scan->Meta.GuessedBeatBpm, "scanned triple bmson prep tempo");
+    ASSERT_EQ(3, scan->Meta.GuessedGridBeatsPerMeasure, "scanned triple bmson grid beats");
   }
   return 0;
 }

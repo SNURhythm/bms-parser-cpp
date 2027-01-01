@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Chart.h"
 #include <map>
 #include <vector>
 
@@ -9,8 +10,7 @@ class PrepMeter {
 public:
   void observe(int measureIdx, double scale, long long measureDuration,
                bool explicitSectionRate, int timelineCount, bool measureHasAudibleContent);
-  int beats();
-  double beatBpm(int beats) const;
+  void apply(ChartMeta &meta);
 
 private:
   static int tripleTimelineCandidate(int timelineCount) {

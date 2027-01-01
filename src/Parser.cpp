@@ -718,14 +718,6 @@ double mostPrevalentPrepBeatBpm(
   return mostPrevalentValue(durationIt->second, orderIt->second, 0.0);
 }
 
-int guessedBeatsPerMeasure(const std::map<int, long long> &durations,
-                           const std::vector<int> &order,
-                           int openingCandidate) {
-  return openingCandidate != 0
-             ? openingCandidate
-             : mostPrevalentValue(durations, order, 4);
-}
-
 } // namespace
 
 namespace bms_parser {
@@ -783,14 +775,16 @@ void detail::PrepMeter::observe(int measureIdx, double scale, long long measureD
       timelineCount);
 }
 
-int detail::PrepMeter::beats() {
+void detail::PrepMeter::apply(ChartMeta &meta) {
   openingTripleCandidate.finalize();
-  return guessedBeatsPerMeasure(weightedBeatDurations, weightedBeatOrder,
-                                openingTripleCandidate.candidate);
-}
-
-double detail::PrepMeter::beatBpm(int beats) const {
-  return mostPrevalentPrepBeatBpm(prepBeatBpmDurations, prepBeatBpmOrder, beats);
+  const int opening = openingTripleCandidate.candidate;
+  // A six-click opening inferred from triple bars still has three grid beats.
+  // Authored six-quarter bars keep all six grid beats.
+  meta.GuessedGridBeatsPerMeasure = opening ? 3 : mostPrevalentValue(
+      weightedBeatDurations, weightedBeatOrder, 4);
+  meta.GuessedBeatsPerMeasure = opening ? opening : meta.GuessedGridBeatsPerMeasure;
+  meta.GuessedBeatBpm = mostPrevalentPrepBeatBpm(
+      prepBeatBpmDurations, prepBeatBpmOrder, meta.GuessedBeatsPerMeasure);
 }
 
 enum Channel {
@@ -2058,8 +2052,7 @@ void Parser::ParseInternal(const std::vector<unsigned char> &bytes, Chart **char
   new_chart->Meta.MaxBpm = maxBpm;
   new_chart->Meta.MostPrevalentBpm =
       mostPrevalentValue(bpmDurations, bpmOrder, new_chart->Meta.Bpm);
-  new_chart->Meta.GuessedBeatsPerMeasure = prepMeter.beats();
-  new_chart->Meta.GuessedBeatBpm = prepMeter.beatBpm(new_chart->Meta.GuessedBeatsPerMeasure);
+  prepMeter.apply(new_chart->Meta);
   if (bCancelled) return;
   *chart = ownedChart.release();
 
