@@ -78,6 +78,8 @@ public:
   int Player = 1;
   int KeyMode = 5;
   bool IsDP = false;
+  // Decoder identity is independent of extensions and user-supplied %/@ tags.
+  bool IsBmson = false;
   // Scoring judgements: LN heads, both CN/HCN endpoints, excluding mines.
   int TotalNotes = 0;
   int TotalLongNotes = 0;

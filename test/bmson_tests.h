@@ -443,6 +443,7 @@ int runBmsonHcnTests() {
       parser.Parse(bytes, &raw, false, metaOnly, cancelled, "hcn.bmson");
       std::unique_ptr<bms_parser::Chart> chart(raw);
       ASSERT_EQ(true, bool(chart), "bmson HCN parse");
+      ASSERT_EQ(true, chart->Meta.IsBmson, "bmson HCN metadata belongs to the bmson decoder");
       ASSERT_EQ(std::string(test.expected), chart->Meta.Values["bmson.hcn"], "effective bmson HCN");
     }
     const auto scan = parser.Scan(bytes, cancelled, "hcn.bmson");
@@ -525,6 +526,21 @@ int runBmsonMeterTests() {
 int runBracePreambleTests() {
   bms_parser::Parser parser;
   std::atomic_bool cancelled{false};
+  for (const auto *prefix : {"%", "@"}) {
+    const auto custom = bytesFromString(std::string(prefix) + "bmson.version 1.0.0\n" +
+        prefix + "bmson.hcn always\n#BPM 120\n#00111:01\n");
+    for (bool metaOnly : {false, true}) {
+      bms_parser::Chart *raw = nullptr;
+      parser.Parse(custom, &raw, false, metaOnly, cancelled, "custom.bms");
+      std::unique_ptr<bms_parser::Chart> chart(raw);
+      ASSERT_EQ(true, bool(chart), "text chart with bmson-like tags");
+      ASSERT_EQ(false, chart->Meta.IsBmson, "custom tags do not change the decoder");
+      ASSERT_EQ(std::string("1.0.0"), chart->Meta.Values.at("bmson.version"), "custom version retained");
+      ASSERT_EQ(std::string("always"), chart->Meta.Values.at("bmson.hcn"), "custom HCN tag retained");
+    }
+    const auto scan = parser.Scan(custom, cancelled, "custom.bms");
+    ASSERT_EQ(true, scan && !scan->Meta.IsBmson, "custom tags cannot spoof bmson during scan");
+  }
   const auto text = bytesFromString("\xef\xbb\xbf{artist memo}\r\n#TITLE test\r\n#BPM 120\r\n#00011:010203\r\n");
   for (const auto *name : {"song.BmS", "song.bml", "song.bme", "song.pMs"}) {
     bms_parser::Chart *raw = nullptr;
@@ -541,6 +557,7 @@ int runBracePreambleTests() {
   for (const auto *name : {"song.BmS", "song.pMs", "song.BMSON", "song", ""}) {
     const auto scan = parser.Scan(json, cancelled, name);
     ASSERT_EQ(true, bool(scan), "content sniffing still accepts mislabeled or unnamed JSON");
+    ASSERT_EQ(true, scan->Meta.IsBmson, "scan records actual bmson decoder regardless of extension");
     ASSERT_EQ(std::string("still JSON"), scan->Meta.Title, "JSON retains metadata");
   }
   ASSERT_EQ(false, bool(parser.Scan(text, cancelled)), "pathless brace memo remains ambiguous");
@@ -688,6 +705,7 @@ int runBmsonTests() {
     parser.Parse(bytes, &raw, false, false, cancelled, "song.BMSON");
     std::unique_ptr<bms_parser::Chart> chart(raw);
     ASSERT_EQ(true, bool(chart), "bmson parsed");
+    ASSERT_EQ(true, chart->Meta.IsBmson, "legacy and modern bmson record decoder identity");
     ASSERT_EQ(std::string("bmson test"), chart->Meta.Title, "bmson title");
     ASSERT_EQ(7, chart->Meta.KeyMode, "bmson beat-7k");
     ASSERT_EQ(3, chart->Meta.TotalNotes, "bmson note count");

@@ -38,6 +38,7 @@ inline std::string metadataSnapshot(const bms_parser::ChartMeta &m) {
   META(PlayLevel); META(PlayLevelText); META(MinBpm); META(MaxBpm);
   META(MostPrevalentBpm); META(GuessedBeatBpm); META(GuessedBeatsPerMeasure);
   META(GuessedGridBeatsPerMeasure);
+  META(IsBmson);
   META(Player); META(KeyMode); META(IsDP); META(TotalNotes); META(TotalLongNotes);
   META(TotalScratchNotes); META(TotalBackSpinNotes); META(TotalLandmineNotes);
   META(LnMode); META(RandomSeed); META(RandomPrng);

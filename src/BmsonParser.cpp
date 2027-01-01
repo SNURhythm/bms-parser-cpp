@@ -197,6 +197,7 @@ std::unique_ptr<Chart> decode(const std::vector<unsigned char> &bytes,
   const auto &info = field(root, "info");
   auto chart = std::make_unique<Chart>();
   auto &meta = chart->Meta;
+  meta.IsBmson = true;
   MD5 digest;
   digest.update(bytes.data(), static_cast<MD5::size_type>(bytes.size()));
   meta.MD5 = digest.finalize().hexdigest();
